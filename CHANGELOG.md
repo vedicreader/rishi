@@ -2,6 +2,12 @@
 
 <!-- do not remove -->
 
+## 0.1.72
+
+- `CopilotChat` sends a model that Copilot serves only on `/responses`, such as `mai-code-1.1-flash` and the GPT-5 family, to the Responses API. It reads `supported_endpoints` from Copilot's model catalogue. Before, every model went to `/chat/completions`, and these models failed with `400 unsupported_api_for_model`.
+- `CopilotAuth.catalog()` keeps the catalogue for `CATALOG_TTL` seconds. Chats that share an auth share it. A failed fetch sends models to `/chat/completions` and is retried after `CATALOG_RETRY` seconds.
+- `CopilotChat` takes `api_name` to choose the api without the catalogue. `copilot_api(entry)` gives the api for one catalogue entry.
+
 ## 0.1.71
 
 - rishi needs `aidialog>=0.0.42`, `python-fastllm>=0.0.70` and, in the `claude` extra, `llmsurgery>=0.0.19`. aidialog 0.0.42 moved `usage_info` and `aidialog.hist` into `aihist`. Older fastllm and llmsurgery still import them from aidialog. A lock with aidialog 0.0.42 and an older fastllm or llmsurgery failed every model call with `ImportError: cannot import name 'usage_info' from 'aidialog.msg_parts'` or `No module named 'aidialog.hist'`.

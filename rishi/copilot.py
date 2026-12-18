@@ -6,10 +6,10 @@ Docs: https://vedicreader.github.io/rishi/copilot.html.md"""
 
 # %% auto #0
 __all__ = ['COPILOT_API', 'COPILOT_TOKEN_URL', 'COPILOT_CLIENT_ID', 'EDITOR_VERSION', 'PLUGIN_VERSION', 'USER_AGENT',
-           'INTEGRATION_ID', 'API_VERSION', 'COPILOT_ENVS', 'GITHUB_ENVS', 'OAUTH_ENVS', 'DEVICE_CODE_URL',
-           'ACCESS_TOKEN_URL', 'copilot_default', 'copilot_hdrs', 'oauth_paths', 'find_oauth', 'read_oauth',
-           'copilot_oauth', 'CopilotToken', 'copilot_exchange', 'CopilotAuth', 'copilot_catalog', 'copilot_models',
-           'copilot_ctx', 'save_oauth', 'copilot_login', 'CopilotChat']
+           'INTEGRATION_ID', 'API_VERSION', 'COPILOT_ENVS', 'GITHUB_ENVS', 'OAUTH_ENVS', 'CATALOG_TTL', 'CATALOG_RETRY',
+           'DEVICE_CODE_URL', 'ACCESS_TOKEN_URL', 'copilot_default', 'copilot_hdrs', 'oauth_paths', 'find_oauth',
+           'read_oauth', 'copilot_oauth', 'CopilotToken', 'copilot_exchange', 'CopilotAuth', 'copilot_catalog',
+           'copilot_models', 'copilot_api', 'copilot_ctx', 'save_oauth', 'copilot_login', 'CopilotChat']
 
 # %% ../nbs/07_copilot.ipynb #cp_imports
 import asyncio, json, os, time
@@ -113,11 +113,23 @@ def copilot_exchange(oauth=None, *, url=COPILOT_TOKEN_URL, timeout=30):
     if exp > 1e11: exp /= 1000      # Some responses use milliseconds.
     return CopilotToken(d['token'], (d.get('endpoints') or {}).get('api') or COPILOT_API, exp)
 
+CATALOG_TTL, CATALOG_RETRY = 300, 30   #: Seconds `CopilotAuth.catalog` keeps a fetched catalogue, and a failed fetch.
+
 class CopilotAuth:
-    "Hold a Copilot token and renew it before expiry. Chats that share one instance use the same exchange."
+    "Hold a Copilot token and renew it before expiry. Chats that share one instance use the same exchange and catalogue."
     def __init__(self, oauth=None, *, key=None, base_url=None, skew=300):
         store_attr()
         self.tok = CopilotToken(key, base_url or COPILOT_API) if key else None
+        self._cat = ({}, 0., False)
+
+    def catalog(self, timeout=5):
+        "`copilot_catalog` for this account, kept `CATALOG_TTL` seconds. A failed fetch returns `{}` until `CATALOG_RETRY` seconds pass."
+        cat, at, ok = self._cat
+        if time.time() - at < (CATALOG_TTL if ok else CATALOG_RETRY): return cat
+        try: cat, ok = copilot_catalog(self, timeout), True
+        except Exception: cat, ok = {}, False
+        self._cat = (cat, time.time(), ok)
+        return cat
 
     def token(self, force=False):
         "The live token, minted when there is none and re-minted when it is nearly out of time."
@@ -142,6 +154,11 @@ def copilot_models(auth=None, timeout=30, kind='chat'):
     "List the model ids this account can reach, as Copilot reports them, keeping embedding and completion models too when `kind=None`."
     return [i for i, m in copilot_catalog(auth, timeout).items()
             if not kind or (m.get('capabilities') or {}).get('type') == kind]
+
+def copilot_api(entry):
+    "The fastllm api for one catalogue entry: `openai`, the Responses API, for a model Copilot serves only on `/responses`, else `openai_chat`."
+    eps = (entry or {}).get('supported_endpoints') or []
+    return 'openai' if '/responses' in eps and '/chat/completions' not in eps else 'openai_chat'
 
 def copilot_ctx(entry):
     "The prompt window Copilot reports for one catalogue entry, or `None` where it reports none."
@@ -195,6 +212,7 @@ class CopilotChat(RemoteChat):
                  auth=None,          # `CopilotAuth` to share. Creates one when `None`.
                  integration_id=INTEGRATION_ID,
                  hdrs=None,          # Extra headers that override Copilot's headers.
+                 api_name=None,      # fastllm api. `None` takes the one Copilot's catalogue lists for the model.
                  tool_choice=None,   # Tool choice, or 'required'.
                  retries=2,
                  comp_kw=None,       # Arguments passed to `acomplete` unchanged.
@@ -202,8 +220,20 @@ class CopilotChat(RemoteChat):
         o = ChatOpts.create(kw.pop('opts', None), **kw)
         self.auth = auth or CopilotAuth(oauth_token, key=o.key, base_url=o.base_url or None)
         self.integration_id, self.hdrs = integration_id, dict(hdrs or {})
-        super().__init__(model or copilot_default, opts=o, api_name='openai_chat',   # fastllm has no Copilot vendor. Keep Gemini ids on this route.
+        super().__init__(model or copilot_default, opts=o, api_name=api_name,
                          tool_choice=tool_choice, retries=retries, comp_kw=comp_kw)
+
+    def _route(self):
+        "The fastllm api for this chat's model: the caller's `api_name`, else `copilot_api` of its catalogue entry."
+        return self.api_name or copilot_api(self.auth.catalog().get(self.model_id))
+
+    @property
+    def _api(self): return self._route()
+
+    @property
+    def _wire_model(self):
+        "The model id as given. Copilot takes Gemini ids without the `models/` prefix."
+        return self.model_id
 
     def _has_media(self):
         "Does the history carry an image or audio part? Copilot gates those behind a header."
@@ -217,13 +247,14 @@ class CopilotChat(RemoteChat):
         "`RemoteChat._kw` plus Copilot's endpoint, a live token, and the headers it insists on."
         kw = super()._kw(stream, **turn)
         t  = self.auth.token()
-        kw.update(api_key=t.key, base_url=t.base_url)
+        kw.update(api_key=t.key, base_url=t.base_url, api_name=self._route())
         kw['xtra_hdrs'] = {**copilot_hdrs(integration_id=self.integration_id, vision=self._has_media(),
                                           initiator=self._initiator()),
                            **(kw.get('xtra_hdrs') or {}), **self.hdrs}
         return kw
 
     async def _acomplete(self, msgs, stream=False, **turn):
-        "`RemoteChat._acomplete`, with a token refresh kept off the event loop."
+        "`RemoteChat._acomplete`, with the token refresh and the catalogue fetch kept off the event loop."
         await asyncio.to_thread(self.auth.token)
+        await asyncio.to_thread(self.auth.catalog)
         return await super()._acomplete(msgs, stream, **turn)
