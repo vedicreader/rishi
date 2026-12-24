@@ -18,7 +18,7 @@ from urllib.parse import urlsplit
 from urai.msgs import mk_toolspec
 from fastcore.all import Path, store_attr, ifnone, first, listify
 import rishi.core
-from .core import RishiToolLoop
+from .core import RishiToolLoop, FimUnsupported
 from urai import (Caps, Chat, ChatOpts, Resp, StreamSplit, ToolCall,
                   est_tokens, is_path, mk_content, mk_msg, mk_msgs, parse_args, parse_tool_tags_ex, render_prompt,
                   model_caps, resp_text, split_runtime, split_think, stream_resp, thought, truncated, tc_name)
@@ -488,6 +488,16 @@ class OllamaChat(RishiToolLoop, Chat):
         "Drop the model from the daemon's memory now, rather than when `keep_alive` runs out."
         self.client.chat({'model': self.model_id, 'messages': [], 'keep_alive': 0})
         return self
+
+    def fim(self, prefix, suffix, max_tokens=64):
+        "Text to put between `prefix` and `suffix`, from `/api/generate`. A model whose template has no suffix slot raises `FimUnsupported`."
+        p = {'model': self.model_id, 'prompt': prefix, 'suffix': suffix, 'stream': False,
+             'options': {**self._opts, 'num_predict': max_tokens}}
+        if self.keep_alive is not None: p['keep_alive'] = self.keep_alive
+        try: return self.client.post('/api/generate', p).get('response', '')
+        except OllamaError as e:
+            if 'insert' in str(e).lower() or 'suffix' in str(e).lower(): raise FimUnsupported(f'{self.model_id}: {e}') from e
+            raise
 
     def _msgs(self):
         "The whole conversation as Ollama messages, system prompt first."
