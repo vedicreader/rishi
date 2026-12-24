@@ -17,7 +17,7 @@ from urai.msgs import mk_toolspec
 from huggingface_hub import hf_hub_download, list_repo_files
 from fastcore.all import Path, patch, L, ifnone, detect_mime, first, listify
 import rishi.core
-from .core import RishiToolLoop
+from .core import RishiToolLoop, FimUnsupported
 from urai.caps import hub_files
 from urai import (Chat, ChatBroker, ChatOpts, Resp, StreamSplit,
                   ToolReminderCallback, UsageCallback, acc_tc, is_media, is_path, mk_content, mk_msg, mk_msgs,
@@ -282,6 +282,17 @@ class LlamaChat(RishiToolLoop, Chat):
     def count_tokens(self, text):
         "Number of tokens in `text` per the engine tokenizer."
         return len(self.engine.tokenize(text.encode('utf-8'), add_bos=False, special=True))
+
+    def fim(self, prefix, suffix, max_tokens=64):
+        "Text to put between `prefix` and `suffix`, from the model's own FIM tokens. A model without them raises `FimUnsupported`."
+        import llama_cpp
+        v = self.engine._model.vocab
+        ids = [f(v) for f in (llama_cpp.llama_vocab_fim_pre, llama_cpp.llama_vocab_fim_suf, llama_cpp.llama_vocab_fim_mid)]
+        if min(ids) < 0: raise FimUnsupported('this GGUF has no fill-in-the-middle tokens')
+        tok = lambda s: self.engine.tokenize(s.encode('utf-8'), add_bos=False, special=False)
+        pre, suf, mid = ids
+        prompt = [pre, *tok(prefix), suf, *tok(suffix), mid]
+        return self._isolated(lambda: self.engine.create_completion(prompt, max_tokens=max_tokens, **self._samp)['choices'][0]['text'])
 
     @staticmethod
     def _think_sp(sp, think):
