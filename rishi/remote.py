@@ -275,7 +275,7 @@ class RemoteChat(RishiToolLoop, Chat):
         if (eff := t.pop('reasoning_effort', self.reasoning_effort)) is not None and not self.dropped_effort:
             kw['reasoning_effort'] = EFFORT_MAP.get(self._api, {}).get(eff, eff) if isinstance(eff, str) else eff
             # llama-server and its kin read the level from the chat template, not the request
-            if self.local: kw['xtra_body'] = {'chat_template_kwargs': {'reasoning_effort': kw['reasoning_effort']}}
+            if self.lan: kw['xtra_body'] = {'chat_template_kwargs': {'reasoning_effort': kw['reasoning_effort']}}
         if (tmp := t.pop('temperature', self.temp)) is not None: kw['temperature'] = tmp
         t.pop('ctx_limit', None)                       # a window is not a completion argument
         out = {**kw, **self.comp_kw, **t}
@@ -283,7 +283,7 @@ class RemoteChat(RishiToolLoop, Chat):
         return out
 
     @property
-    def local(self):
+    def lan(self):
         "Whether this chat's `base_url` is on this machine or a private network, as a llama-server, LM Studio or MLX server is."
         return bool(self.base_url) and on_lan(self.base_url)
 
