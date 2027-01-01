@@ -38,7 +38,7 @@ dev = [
     "dhrishti>=0.0.5",
     "koshas>=0.0.31",
     "diskcache>=5.6.3",
-    "nbdev>=3.1.0",
+    "fastship>=0.1.56",
     "notebook>=7.6.0",
     "pyskills>=0.0.21",
     "ipykernel>=7.3.0",
@@ -48,11 +48,9 @@ dev = [
 Repository = "https://github.com/vedicreader/rishi"
 Documentation = "https://vedicreader.github.io/rishi/"
 
-[project.entry-points.nbdev]
+
+[project.entry-points.fastship]
 rishi = "rishi._modidx:d"
-
-[tool.nbdev]
-
 [tool.hatch.build.targets.wheel]
 packages = ["rishi"]
 
@@ -78,5 +76,14 @@ llama-cpp-python = [
     { index = "llama-cpu", marker = "sys_platform != 'darwin' or platform_machine != 'arm64'" },
 ]
 
+[tool.fastship]
+ship-path = "nbs"
+math = "dollars"
+title = "rishi"
+site-url = "https://vedicreader.github.io/rishi"
+description = "fast local llm driver with tools"
+open-graph = true
+twitter-card = true
+toc = true
 [dependency-groups]
 dev = ["rishi[dev]"]
